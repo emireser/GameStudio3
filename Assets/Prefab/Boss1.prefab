@@ -50,8 +50,6 @@ MonoBehaviour:
   health: 5
   moveSpeed: 1.2
   patrolWidth: 5.5
-  projectilePrefab: {fileID: 539482796607096127, guid: d6c705c1c5638bc45ab168e636eaddb2, type: 3}
-  shootCooldown: 2.2
   chargeInterval: 5
   telegraphTime: 0.8
   chargeSpeed: 11
@@ -104,10 +102,10 @@ CapsuleCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 2
-  m_Radius: 0.5
-  m_Height: 3.6
+  m_Radius: 0.83
+  m_Height: 4.11
   m_Direction: 0
-  m_Center: {x: 0.1, y: -0.05, z: 0}
+  m_Center: {x: 0.1, y: 1.14, z: 0}
 --- !u!1 &9127702202202867164
 GameObject:
   m_ObjectHideFlags: 0

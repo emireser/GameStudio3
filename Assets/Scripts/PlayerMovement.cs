@@ -25,6 +25,8 @@ public class PlayerMovement : MonoBehaviour
     private Vector3 lastAimDirection = Vector3.up;
 
     public GameObject bossPrefab;
+    [SerializeField] private BossHealthBarUI bossHealthBar;
+    private BossAI activeBoss;
 
     // UI Settings
     public Slider oxygenSlider;
@@ -53,11 +55,13 @@ public class PlayerMovement : MonoBehaviour
     private float nextDamageTime = 0f;
     private float noOxygenTimer = 0f;
     private Coroutine screenFlashRoutine;
+    private bool flashingFromOxygen;
 
     public GameOverUI gameOverUI;
     private bool isDead = false;
 
     // Damage feedback (screen shake + red flash)
+    [SerializeField] private bool suppressScreenFlashDuringBoss;
     public float enemyHitShake = 0.25f;
     public float enemyHitFlashAlpha = 0.45f;
     public float noOxygenHitShake = 0.12f;
@@ -144,8 +148,18 @@ public class PlayerMovement : MonoBehaviour
     private bool isDashing = false;
     private Vector3 movement;
     private bool hasJumped = false;
+    private bool diveMenuOpen;
+    private int diveMenuClosedFrame = -1;
     private float introDropTimer = 0f;
     private Camera mainCam;
+
+    public bool HasDived => hasJumped;
+
+    public void SetDiveMenuOpen(bool open)
+    {
+        diveMenuOpen = open;
+        if (!open) diveMenuClosedFrame = Time.frameCount;
+    }
 
     void Start()
     {
@@ -194,7 +208,7 @@ public class PlayerMovement : MonoBehaviour
             lastAimDirection = Vector3.down; // Lantern beam and harpoon point the way we're diving
             if (mainCameraScript != null) mainCameraScript.isDiving = true;
             AudioManager.SetBreathing(true);
-            ShowBanner("LEVEL " + LevelSettings.Instance.levelNumber, 2f);
+            ShowBanner("LEVEL " + LevelSettings.Instance.levelNumber + " STARTING", 2f);
         }
     }
 
@@ -217,21 +231,24 @@ public class PlayerMovement : MonoBehaviour
         bannerRoutine = null;
     }
 
+    void BeginDive()
+    {
+        hasJumped = true;
+        introDropTimer = 0.5f;
+        if (mainCameraScript != null) mainCameraScript.isDiving = true;
+        AudioManager.PlaySfx(Sfx.Splash);
+        AudioManager.SetBreathing(true);
+        if (LevelSettings.Instance != null) LevelSettings.Instance.StartDiveMusic();
+    }
+
     void Update()
     {
         if (isDead) return;
 
         if (!hasJumped)
         {
-            if (Input.GetButtonDown("Jump"))
-            {
-                hasJumped = true;
-                introDropTimer = 0.5f;
-                if (mainCameraScript != null) mainCameraScript.isDiving = true;
-                AudioManager.PlaySfx(Sfx.Splash);
-                AudioManager.SetBreathing(true);
-                if (LevelSettings.Instance != null) LevelSettings.Instance.StartDiveMusic();
-            }
+            if (!diveMenuOpen && Time.frameCount > diveMenuClosedFrame && Input.GetButtonDown("Jump"))
+                BeginDive();
             UpdateAnimation();
             return;
         }
@@ -251,7 +268,7 @@ public class PlayerMovement : MonoBehaviour
                 if (noOxygenTimer >= noOxygenDamageInterval)
                 {
                     noOxygenTimer = 0f;
-                    ApplyDamage(noOxygenDamage, noOxygenHitShake, noOxygenHitFlashAlpha);
+                    ApplyDamage(noOxygenDamage, noOxygenHitShake, noOxygenHitFlashAlpha, fromOxygen: true);
                 }
             }
         }
@@ -263,13 +280,13 @@ public class PlayerMovement : MonoBehaviour
         if (oxygenSlider != null)
         {
             oxygenSlider.value = currentOxygen;
-            if (currentOxygen < 25f)
+            if (!bossSequenceStarted && currentOxygen < 25f)
             {
                 if (oxygenFillImage != null && oxygenBarUI == null) oxygenFillImage.color = Color.red;
                 if (mainCameraScript != null) mainCameraScript.isShaking = true;
 
                 // Flash the screen red once when oxygen first drops below the limit
-                if (!isLowOxygen) ScreenFlash(lowOxygenFlashAlpha);
+                if (!isLowOxygen) ScreenFlash(lowOxygenFlashAlpha, fromOxygen: true);
                 isLowOxygen = true;
             }
             else
@@ -374,6 +391,8 @@ public class PlayerMovement : MonoBehaviour
     // ---------- Audio while swimming ----------
     void UpdateSwimAudio()
     {
+        if (LevelSettings.IsCompleting) return;
+
         // Breathing speeds up when oxygen is low: the player hears the panic
         float breathPitch = isLowOxygen ? 1.25f : 1f;
         AudioManager.SetBreathing(!isDead, breathPitch);
@@ -491,9 +510,18 @@ public class PlayerMovement : MonoBehaviour
 
     void LateUpdate()
     {
-        Vector3 clampedPosition = transform.position;
+        Vector3 position = transform.position;
+        Vector3 clampedPosition = position;
         clampedPosition.x = Mathf.Clamp(clampedPosition.x, screenMinX, screenMaxX);
-        transform.position = clampedPosition;
+        if (bossSequenceStarted && mainCam != null && mainCam.orthographic)
+        {
+            Vector3 center = mainCam.transform.position;
+            float halfHeight = mainCam.orthographicSize - 0.45f;
+            float halfWidth = mainCam.orthographicSize * mainCam.aspect - 0.45f;
+            clampedPosition.x = Mathf.Clamp(clampedPosition.x, center.x - halfWidth, center.x + halfWidth);
+            clampedPosition.y = Mathf.Clamp(clampedPosition.y, center.y - halfHeight, center.y + halfHeight);
+        }
+        if (clampedPosition != position) transform.position = clampedPosition;
     }
 
     void ShootHarpoon()
@@ -503,15 +531,26 @@ public class PlayerMovement : MonoBehaviour
             shootAnimTimer = shootAnimTime;
             AudioManager.PlaySfx(Sfx.HarpoonThrow);
 
-            Vector3 spawnPosition = transform.position + (lastAimDirection * 1.5f);
-            GameObject newHarpoon = Instantiate(harpoonPrefab, spawnPosition, Quaternion.identity);
+            BossAI target = activeBoss != null && activeBoss.IsTargetable ? activeBoss : null;
+            Vector3 aim = lastAimDirection;
+            float spawnOffset = 1.5f;
+            if (target != null)
+            {
+                Vector3 toBoss = target.AimPoint - transform.position;
+                toBoss.z = 0f;
+                if (toBoss.sqrMagnitude > 0f) aim = toBoss.normalized;
+                spawnOffset = Mathf.Min(spawnOffset, toBoss.magnitude * 0.5f);
+            }
 
-            newHarpoon.transform.up = lastAimDirection;
+            Vector3 spawnPosition = transform.position + aim * spawnOffset;
+            spawnPosition.z = 0f;
+            GameObject newHarpoon = Instantiate(harpoonPrefab, spawnPosition, Quaternion.identity);
+            newHarpoon.transform.up = aim;
 
             Harpoon harpoonScript = newHarpoon.GetComponent<Harpoon>();
             if (harpoonScript != null)
             {
-                harpoonScript.direction = lastAimDirection;
+                harpoonScript.Launch(aim, target);
             }
         }
     }
@@ -542,7 +581,7 @@ public class PlayerMovement : MonoBehaviour
             Destroy(other.gameObject);
         }
 
-        if (other.CompareTag("Enemy")) TakeDamage(enemyDamage);
+        if (other.CompareTag("Enemy") && !other.TryGetComponent<ContactHazard>(out _)) TakeDamage(enemyDamage);
         if (other.CompareTag("Boss")) TakeHit(bossContactDamage, other.transform.position);
 
         if (other.CompareTag("Pearl"))
@@ -616,8 +655,15 @@ public class PlayerMovement : MonoBehaviour
     void StartBossSequence()
     {
         bossSequenceStarted = true;
-        if (spawnerScript != null) spawnerScript.isSpawningActive = false;
-        if (mainCameraScript != null) mainCameraScript.isDiving = false;
+        if (flashingFromOxygen || suppressScreenFlashDuringBoss) ClearScreenFlash();
+        isLowOxygen = false;
+        if (oxygenBarUI != null) oxygenBarUI.lowWarning = false;
+        if (spawnerScript != null) spawnerScript.StopForBossFight();
+        if (mainCameraScript != null)
+        {
+            mainCameraScript.isDiving = false;
+            mainCameraScript.isShaking = false;
+        }
         StartCoroutine(BossCountdownRoutine());
     }
 
@@ -644,7 +690,9 @@ public class PlayerMovement : MonoBehaviour
         if (bossPrefab != null && mainCam != null)
         {
             Vector3 spawnPos = new Vector3(0f, mainCam.transform.position.y + bossSpawnHeight, 0f);
-            Instantiate(bossPrefab, spawnPos, Quaternion.identity);
+            GameObject boss = Instantiate(bossPrefab, spawnPos, Quaternion.identity);
+            activeBoss = boss.GetComponent<BossAI>();
+            if (activeBoss != null && bossHealthBar != null) bossHealthBar.Show(activeBoss);
         }
     }
 
@@ -655,7 +703,7 @@ public class PlayerMovement : MonoBehaviour
         TakeDamage(amount);
     }
 
-    // Hit with a push away from the attacker (shark bite, boss bullets)
+    // Hit with a push away from the attacker.
     public void TakeHit(float amount, Vector3 fromPosition)
     {
         if (isDead || LevelSettings.IsCompleting || Time.time < nextDamageTime) return;
@@ -677,7 +725,7 @@ public class PlayerMovement : MonoBehaviour
     }
 
     // Every health loss goes through here so it always gets the same feedback
-    void ApplyDamage(float amount, float shake, float flashAlpha)
+    void ApplyDamage(float amount, float shake, float flashAlpha, bool fromOxygen = false)
     {
         currentHealth -= amount;
         UpdateHealthUI();
@@ -686,18 +734,31 @@ public class PlayerMovement : MonoBehaviour
         AudioManager.PlaySfx(Sfx.PlayerHurt);
 
         if (mainCameraScript != null) mainCameraScript.HitShake(shake, hitShakeDuration);
-        ScreenFlash(flashAlpha);
+        ScreenFlash(flashAlpha, fromOxygen);
         nextLowHealthFlashTime = Time.time + lowHealthFlashInterval; // Don't cut the hit flash short
         if (healthBarUI != null) healthBarUI.PlayHit(shake / noOxygenHitShake);
 
         if (currentHealth <= 0) Die();
     }
 
-    void ScreenFlash(float alpha)
+    void ScreenFlash(float alpha, bool fromOxygen = false)
     {
-        if (lowOxygenFlash == null) return;
+        if (lowOxygenFlash == null || (bossSequenceStarted && suppressScreenFlashDuringBoss)) return;
         if (screenFlashRoutine != null) StopCoroutine(screenFlashRoutine);
+        flashingFromOxygen = fromOxygen;
         screenFlashRoutine = StartCoroutine(ScreenFlashRoutine(alpha));
+    }
+
+    void ClearScreenFlash()
+    {
+        if (screenFlashRoutine != null) StopCoroutine(screenFlashRoutine);
+        screenFlashRoutine = null;
+        flashingFromOxygen = false;
+        if (lowOxygenFlash == null) return;
+
+        Color c = lowOxygenFlash.color;
+        c.a = 0f;
+        lowOxygenFlash.color = c;
     }
 
     void UpdateHealthUI()
@@ -720,6 +781,8 @@ public class PlayerMovement : MonoBehaviour
         }
         c.a = 0f;
         lowOxygenFlash.color = c;
+        screenFlashRoutine = null;
+        flashingFromOxygen = false;
     }
 
     void RestartLevel()
@@ -743,13 +806,7 @@ public class PlayerMovement : MonoBehaviour
         }
 
         // Clear warning effects so they don't freeze on screen while paused
-        if (screenFlashRoutine != null) StopCoroutine(screenFlashRoutine);
-        if (lowOxygenFlash != null)
-        {
-            Color c = lowOxygenFlash.color;
-            c.a = 0f;
-            lowOxygenFlash.color = c;
-        }
+        ClearScreenFlash();
         if (mainCameraScript != null)
         {
             mainCameraScript.isShaking = false;

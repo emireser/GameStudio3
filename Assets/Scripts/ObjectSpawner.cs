@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class ObjectSpawner : MonoBehaviour
@@ -21,6 +22,8 @@ public class ObjectSpawner : MonoBehaviour
     public float extraEnemySpawnInterval = 7f;
     public float extraEnemyFirstDelay = 4f; // Breathing room at the start of the level
     private float extraEnemyTimer;
+    [SerializeField] private bool clearEnemiesOnBossFight;
+    private readonly List<GameObject> spawnedEnemies = new();
 
     void Start()
     {
@@ -50,7 +53,7 @@ public class ObjectSpawner : MonoBehaviour
                 enemyTimer -= Time.deltaTime;
                 if (enemyTimer <= 0f)
                 {
-                    SpawnObject(enemyPrefab);
+                    SpawnEnemy(enemyPrefab);
                     enemyTimer = enemySpawnInterval;
                 }
             }
@@ -61,7 +64,7 @@ public class ObjectSpawner : MonoBehaviour
                 extraEnemyTimer -= Time.deltaTime;
                 if (extraEnemyTimer <= 0f)
                 {
-                    SpawnObject(extraEnemyPrefab);
+                    SpawnEnemy(extraEnemyPrefab);
                     extraEnemyTimer = extraEnemySpawnInterval;
                 }
             }
@@ -79,10 +82,31 @@ public class ObjectSpawner : MonoBehaviour
         }
     }
 
-    void SpawnObject(GameObject prefabToSpawn)
+    public void StopForBossFight()
+    {
+        isSpawningActive = false;
+        foreach (GameObject enemy in spawnedEnemies)
+        {
+            if (enemy == null) continue;
+            enemy.SetActive(false);
+            Destroy(enemy);
+        }
+        spawnedEnemies.Clear();
+    }
+
+    void SpawnEnemy(GameObject prefab)
+    {
+        GameObject enemy = SpawnObject(prefab);
+        if (!clearEnemiesOnBossFight) return;
+
+        spawnedEnemies.RemoveAll(spawned => spawned == null);
+        spawnedEnemies.Add(enemy);
+    }
+
+    GameObject SpawnObject(GameObject prefabToSpawn)
     {
         float randomX = Random.Range(minX, maxX);
         Vector3 spawnPosition = new Vector3(randomX, transform.position.y, 0f);
-        Instantiate(prefabToSpawn, spawnPosition, Quaternion.identity);
+        return Instantiate(prefabToSpawn, spawnPosition, Quaternion.identity);
     }
 }

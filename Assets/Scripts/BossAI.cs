@@ -1,21 +1,15 @@
 using UnityEngine;
 using System.Collections;
 
-// Shark boss.
-// Patrol: swims side to side in the upper half of the screen and spits bullets at the player.
+// Patrol and charge behavior shared by the level bosses.
+// Patrol: swims side to side in the upper half of the screen.
 // Every few seconds: Telegraph (stops, shakes, flashes, roar) -> Charge (bites straight at where the
 // player was) -> Return (swims back up). Gets faster and charges more often below half health.
-// Contact and bullets DAMAGE the player (PlayerMovement.bossContactDamage / BossProjectile.damage),
-// they no longer restart the level.
 public class BossAI : MonoBehaviour
 {
-    public int health = 5;
+    [Min(1)] public int health = 5;
     public float moveSpeed = 1.2f;        // Patrol sweep speed
     public float patrolWidth = 5.5f;
-
-    [Header("Bullets")]
-    public GameObject projectilePrefab;
-    public float shootCooldown = 2.2f;
 
     [Header("Charge attack")]
     public float chargeInterval = 5f;     // Seconds of patrol between charges
@@ -26,6 +20,8 @@ public class BossAI : MonoBehaviour
 
     [Header("Visuals")]
     public bool spriteFacesRight = true;
+    public string healthBarLabel = "BOSS 1";
+    public Sprite attackSprite;
 
     private enum State { Patrol, Telegraph, Charge, Return }
     private State state = State.Patrol;
@@ -34,19 +30,30 @@ public class BossAI : MonoBehaviour
     private Transform cam;
     private Vector3 patrolOffset;          // Patrol height relative to the camera
     private float patrolPhase;
-    private float shootTimer;
     private float chargeTimer;
     private float stateTimer;
     private Vector3 chargeStart;
     private Vector3 chargeDir;
-    private int maxHealth;
+    private Collider hitbox;
 
     private Renderer rend;
     private SpriteRenderer spriteRend;
+    private Sprite patrolSprite;
     private Transform spriteTf;
     private Vector3 spriteBasePos;
     private Color originalColor;
     private bool isDefeated = false;
+
+    public int MaxHealth { get; private set; }
+    public bool IsTargetable => isActiveAndEnabled && !isDefeated;
+    public Vector3 AimPoint => hitbox != null ? hitbox.bounds.center : transform.position;
+
+    void Awake()
+    {
+        health = Mathf.Max(1, health);
+        MaxHealth = health;
+        hitbox = GetComponent<Collider>();
+    }
 
     // Hitbox drawn in the Scene view when the shark is selected
     void OnDrawGizmosSelected()
@@ -65,14 +72,13 @@ public class BossAI : MonoBehaviour
         // Patrol line = where we spawned, kept relative to the camera
         patrolOffset = cam != null ? transform.position - cam.position : transform.position;
         patrolOffset.z = 0f;
-        maxHealth = health;
-        shootTimer = shootCooldown;
         chargeTimer = chargeInterval * 0.6f;
 
         spriteRend = GetComponentInChildren<SpriteRenderer>();
         if (spriteRend != null)
         {
             originalColor = spriteRend.color;
+            patrolSprite = spriteRend.sprite;
             spriteTf = spriteRend.transform;
             spriteBasePos = spriteTf.localPosition;
         }
@@ -83,7 +89,7 @@ public class BossAI : MonoBehaviour
         }
     }
 
-    bool Enraged => health <= maxHealth / 2;
+    bool Enraged => health <= MaxHealth / 2;
 
     Vector3 PatrolPoint()
     {
@@ -110,18 +116,12 @@ public class BossAI : MonoBehaviour
                 FaceDirection(transform.position.x - before.x);
                 SetTilt(0f);
 
-                shootTimer -= Time.deltaTime;
-                if (shootTimer <= 0f)
-                {
-                    ShootProjectile();
-                    shootTimer = shootCooldown / speedMul;
-                }
-
                 chargeTimer -= Time.deltaTime;
                 if (chargeTimer <= 0f)
                 {
                     state = State.Telegraph;
                     stateTimer = telegraphTime / speedMul;
+                    if (spriteRend != null && attackSprite != null) spriteRend.sprite = attackSprite;
                     AudioManager.PlaySfx(Sfx.ChaserLunge, -0.4f); // Low roar
                 }
                 break;
@@ -153,6 +153,7 @@ public class BossAI : MonoBehaviour
                 if (Vector3.Distance(chargeStart, transform.position) >= chargeMaxDistance || OutOfView())
                 {
                     state = State.Return;
+                    if (spriteRend != null && attackSprite != null) spriteRend.sprite = patrolSprite;
                 }
                 break;
 
@@ -206,30 +207,19 @@ public class BossAI : MonoBehaviour
         spriteTf.localRotation = Quaternion.Slerp(spriteTf.localRotation, Quaternion.Euler(0f, 0f, angle), Time.deltaTime * 8f);
     }
 
-    void ShootProjectile()
+    public void TakeHarpoonHit()
     {
-        if (projectilePrefab == null) return;
-        Vector3 spawnPos = transform.position + new Vector3(0f, -0.8f, 0f);
-        Instantiate(projectilePrefab, spawnPos, Quaternion.identity);
-        if (Enraged)
+        if (!IsTargetable) return;
+
+        health--;
+        if (health <= 0)
         {
-            // Second bullet slightly to the side when angry
-            Instantiate(projectilePrefab, spawnPos + new Vector3(spriteRend != null && spriteRend.flipX ? -1f : 1f, 0f, 0f), Quaternion.identity);
+            LevelComplete();
         }
-    }
-
-    void OnTriggerEnter(Collider other)
-    {
-        if (isDefeated) return;
-
-        if (other.CompareTag("Harpoon"))
+        else
         {
-            health--;
-            Destroy(other.gameObject);
             StartCoroutine(FlashRed());
-
-            if (health <= 0) LevelComplete();
-            else AudioManager.PlaySfx(Sfx.BossHit);
+            AudioManager.PlaySfx(Sfx.BossHit);
         }
     }
 
@@ -251,21 +241,16 @@ public class BossAI : MonoBehaviour
 
     void LevelComplete()
     {
-        Debug.Log("BOSS DEFEATED! TRANSITIONING TO NEXT LEVEL...");
+        Debug.Log(healthBarLabel + " DEFEATED");
         isDefeated = true;
 
         AudioManager.PlaySfx(Sfx.BossHit);
         AudioManager.PlaySfx(Sfx.EnemyExplode);
 
-        // Clear bullets still in the air so nothing can hurt the player during the victory delay
-        foreach (BossProjectile p in FindObjectsByType<BossProjectile>(FindObjectsSortMode.None))
-        {
-            Destroy(p.gameObject);
-        }
-
         // Hide instead of destroying right away: the scene change is handled by LevelSettings
         foreach (Renderer r in GetComponentsInChildren<Renderer>()) r.enabled = false;
         foreach (Collider c in GetComponentsInChildren<Collider>()) c.enabled = false;
+        foreach (GlowLight glow in GetComponentsInChildren<GlowLight>()) glow.enabled = false;
 
         LevelSettings.Complete();
     }

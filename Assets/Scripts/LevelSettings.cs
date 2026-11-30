@@ -11,10 +11,11 @@ public class LevelSettings : MonoBehaviour
     public int levelNumber = 1;
     public string nextSceneName = "Level2";   // Must be in File > Build Profiles > Scene List
     public float levelCompleteDelay = 2.5f;   // Lets the "level clear" sound play before loading
+    [SerializeField] private LevelExitPassage exitPassagePrefab;
 
     [Tooltip("Level 2+: start already underwater and diving (no boat, no jump needed).")]
     public bool startUnderwater = false;
-    [Tooltip("Off = collecting 10 pearls does NOT summon a boss (Level 2 boss is not made yet).")]
+    [Tooltip("Collecting 10 pearls summons the level's boss when enabled.")]
     public bool hasBoss = true;
 
     [Header("Pressure (oxygen drain)")]
@@ -85,19 +86,44 @@ public class LevelSettings : MonoBehaviour
         AudioManager.SetBreathing(false);
 
         PlayerMovement player = FindFirstObjectByType<PlayerMovement>();
-        if (player != null) player.ShowBanner(string.IsNullOrEmpty(nextSceneName) ? "YOU WIN!" : "LEVEL " + (levelNumber + 1), levelCompleteDelay);
+        bool hasNextLevel = !string.IsNullOrEmpty(nextSceneName);
+        if (player != null) player.ShowBanner(hasNextLevel ? "LEVEL COMPLETE" : "YOU WIN!", levelCompleteDelay);
 
         // Realtime: still advances even if something paused the game (timeScale 0)
         yield return new WaitForSecondsRealtime(levelCompleteDelay);
-        Time.timeScale = 1f;
 
-        // No next scene yet (e.g. final level before menus exist): replay the current one
-        string target = string.IsNullOrEmpty(nextSceneName) ? SceneManager.GetActiveScene().name : nextSceneName;
+        if (!hasNextLevel)
+        {
+            Time.timeScale = 1f;
+            SceneManager.LoadScene(0);
+            yield break;
+        }
+
+        string target = nextSceneName;
         if (!Application.CanStreamedLevelBeLoaded(target))
         {
             Debug.LogError("[LevelSettings] Scene '" + target + "' is not in File > Build Profiles > Scene List");
-            target = SceneManager.GetActiveScene().name;
+            LoadLevel(SceneManager.GetActiveScene().name);
+            yield break;
         }
+
+        Camera view = Camera.main;
+        if (exitPassagePrefab != null && player != null && view != null)
+        {
+            Vector3 entrance = view.ViewportToWorldPoint(new Vector3(0.5f, 0.15f, -view.transform.position.z));
+            entrance.z = 0f;
+            LevelExitPassage passage = Instantiate(exitPassagePrefab, entrance, Quaternion.identity);
+            passage.Open(player, () => LoadLevel(target));
+            player.ShowBanner("SWIM THROUGH THE ROCK PASSAGE", 2.5f);
+            yield break;
+        }
+
+        LoadLevel(target);
+    }
+
+    static void LoadLevel(string target)
+    {
+        Time.timeScale = 1f;
         Debug.Log("[LevelSettings] Loading " + target);
         SceneManager.LoadScene(target);
     }

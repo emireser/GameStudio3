@@ -6610,6 +6610,7 @@ GameObject:
   - component: {fileID: 947301148}
   - component: {fileID: 947301147}
   - component: {fileID: 947301146}
+  - component: {fileID: 947301150}
   m_Layer: 5
   m_Name: Canvas
   m_TagString: Untagged
@@ -6680,6 +6681,18 @@ Canvas:
   m_SortingLayerID: 0
   m_SortingOrder: 0
   m_TargetDisplay: 0
+--- !u!114 &947301150
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 947301145}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8fe17d9935ea479782f78ed45518b2cc, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::BossHealthBarUI
 --- !u!224 &947301149
 RectTransform:
   m_ObjectHideFlags: 0
@@ -7695,6 +7708,8 @@ GameObject:
   m_Component:
   - component: {fileID: 1311222793}
   - component: {fileID: 1311222792}
+  - component: {fileID: 1311222794}
+  - component: {fileID: 1311222795}
   m_Layer: 0
   m_Name: LevelSettings
   m_TagString: Untagged
@@ -7717,6 +7732,7 @@ MonoBehaviour:
   levelNumber: 1
   nextSceneName: Level2
   levelCompleteDelay: 2.5
+  exitPassagePrefab: {fileID: 6919564698274171978, guid: c514cc4111fb3b54ebb269bf5c9f6842, type: 3}
   startUnderwater: 0
   hasBoss: 1
   oxygenDrainMultiplier: 1
@@ -7727,6 +7743,43 @@ MonoBehaviour:
   darkLevel: 0
   backgroundColor: {r: 0.01, g: 0.02, b: 0.06, a: 1}
   directionalLightIntensity: 0.05
+--- !u!114 &1311222794
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1311222791}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 495a7545625b44219e98ffdf02c4b69e, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::ArcadeStartMenu
+  player: {fileID: 1481083767}
+  gameplayCanvas: {fileID: 947301148}
+--- !u!114 &1311222795
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1311222791}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c883e61929194bcfb4b2bcb2c81c4d63, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::ReefSpawner
+  diveCamera: {fileID: 330585548}
+  rock: {fileID: 21300000, guid: 0c0855e7a39744f4a7d5965257fbcd50, type: 3}
+  plants:
+  - {fileID: 21300000, guid: 981baf46ac94417c8e3980f69a0c1989, type: 3}
+  - {fileID: 21300000, guid: 4223063b249840418fb50b54a26657cf, type: 3}
+  - {fileID: 21300000, guid: 28c2c6ce38e745bd878c2c2076909a74, type: 3}
+  - {fileID: 21300000, guid: aab022eae6ef4383a5bd1382789acb6a, type: 3}
+  glowPlant: {fileID: 21300000, guid: 6f72d548ce0b44fe9cc6627ab5efaa84, type: 3}
+  jellyfish: {fileID: 6202317266468325170, guid: 80a44296f5dbc114ea45d47d767a506c, type: 3}
+  seaUrchin: {fileID: 8892569003138661264, guid: f404ef2b386d41b4bbfa805e355ad0c8, type: 3}
+  hazardSpacing: 7.5
 --- !u!4 &1311222793
 Transform:
   m_ObjectHideFlags: 0
@@ -7886,6 +7939,7 @@ MonoBehaviour:
   harpoonPrefab: {fileID: 5481084245094377888, guid: 1ebc96d434304bc45a0cba6a487d35a7, type: 3}
   harpoonCooldown: 2
   bossPrefab: {fileID: 201722693714567822, guid: 8989c67b0890ab141a77ab0e604abb0e, type: 3}
+  bossHealthBar: {fileID: 947301150}
   oxygenSlider: {fileID: 558850484}
   oxygenFillImage: {fileID: 96828752}
   oxygenBarUI: {fileID: 558850485}
@@ -7964,7 +8018,7 @@ Rigidbody:
   m_IsKinematic: 0
   m_Interpolate: 0
   m_Constraints: 120
-  m_CollisionDetection: 0
+  m_CollisionDetection: 1
 --- !u!114 &1481083769
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -8420,7 +8474,7 @@ RectTransform:
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
   m_AnchoredPosition: {x: 0, y: 0}
-  m_SizeDelta: {x: 200, y: 50}
+  m_SizeDelta: {x: 540, y: 60}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &1884101906
 MonoBehaviour:
