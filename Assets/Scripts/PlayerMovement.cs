@@ -214,7 +214,9 @@ public class PlayerMovement : MonoBehaviour
         }
 
         // Level 2+: we arrive already underwater, the dive starts immediately
-        if (LevelSettings.Instance != null && LevelSettings.Instance.startUnderwater)
+        bool underwaterStart = LevelSettings.Instance != null && LevelSettings.Instance.startUnderwater;
+        if (!underwaterStart) SetDiverVisible(false); // In the boat (it's drawn in the boat art); shows when we jump
+        if (underwaterStart)
         {
             hasJumped = true;
             lastAimDirection = Vector3.down; // Lantern beam and harpoon point the way we're diving
@@ -243,8 +245,25 @@ public class PlayerMovement : MonoBehaviour
         bannerRoutine = null;
     }
 
+    private SpriteRenderer[] hiddenInBoat;
+    private float boatBottomY = float.NegativeInfinity;
+    public bool DiverVisible => hiddenInBoat == null;   // False while still in (or dropping out of) the boat
+
+    void SetDiverVisible(bool visible)
+    {
+        if (!visible) hiddenInBoat = System.Array.FindAll(GetComponentsInChildren<SpriteRenderer>(), r => r.enabled);
+        if (hiddenInBoat == null) return;
+        foreach (SpriteRenderer r in hiddenInBoat) if (r != null) r.enabled = visible;
+        if (visible) hiddenInBoat = null;
+    }
+
     void BeginDive()
     {
+        // Stays hidden until it has dropped out under the boat's hull, so it never shows inside the boat
+        BoatBob boat = FindFirstObjectByType<BoatBob>();
+        SpriteRenderer boatSr = boat != null ? boat.GetComponent<SpriteRenderer>() : null;
+        if (boatSr != null) boatBottomY = boatSr.bounds.min.y;
+        else SetDiverVisible(true);
         hasJumped = true;
         introDropTimer = 0.5f;
         if (mainCameraScript != null) mainCameraScript.isDiving = true;
@@ -256,6 +275,12 @@ public class PlayerMovement : MonoBehaviour
     void Update()
     {
         if (isDead) return;
+        if (hiddenInBoat != null && hasJumped && transform.position.y < boatBottomY)
+        {
+            SetDiverVisible(true);
+            TutorialUI.ShowIfFirstTime(); // First dive: explain the game, then carry on right here in the water
+        }
+        if (TutorialUI.IsOpen) return;     // Paused on the tutorial cards (and don't dash on the key that closes them)
 
         if (!hasJumped)
         {
@@ -398,6 +423,9 @@ public class PlayerMovement : MonoBehaviour
     }
 
     // 0 = just used, 1 = ready (for a HUD icon later)
+    // Seconds left until the dash / harpoon can be used again (shown as a countdown in the cooldown circles)
+    public float DashSecondsLeft => Mathf.Max(0f, nextDashTime - Time.time);
+    public float HarpoonSecondsLeft => Mathf.Max(0f, nextHarpoonTime - Time.time);
     public float DashCharge => dashCooldown <= 0f ? 1f : Mathf.Clamp01(1f - (nextDashTime - Time.time) / (dashDuration + dashCooldown));
 
     // ---------- Audio while swimming ----------

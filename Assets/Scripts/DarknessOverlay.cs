@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 // Level 2 "dark ocean": a low-res darkness layer in front of the camera, recomputed every frame.
 // Light sources cut holes into it:
-//   - a soft circle around the player
+//   - a faint glow around the player
 //   - the lantern beam (PlayerLantern)
 //   - small pools around glowing items (GlowLight.revealRadius)
 // Works with the project's current URP Universal (3D) renderer - no Light2D / 2D Renderer needed.
@@ -18,8 +18,11 @@ public class DarknessOverlay : MonoBehaviour
     public PlayerMovement player;            // Optional: light shrinks as oxygen runs out
 
     [Header("Player light circle (world units)")]
-    public float lightRadius = 2.4f;         // Fully lit inside this radius
-    public float softEdge = 1.4f;            // Fade-to-dark width outside it
+    public float lightRadius = 2.4f;         // Old hard light circle (no longer drawn; kept for the scene values)
+    public float softEdge = 1.4f;
+    [Tooltip("Faint glow around the diver: no visible circle, just enough to see them and the rock next to them.")]
+    public float ambientRadius = 2.6f;
+    [Range(0f, 1f)] public float ambientLight = 0.3f;
     [Range(0f, 1f)] public float darkness = 0.95f; // 1 = pitch black outside the light
     public Color darkColor = new Color(0.0f, 0.01f, 0.04f, 1f); // Deep navy, not pure black
 
@@ -43,6 +46,7 @@ public class DarknessOverlay : MonoBehaviour
     private int texW, texH;
     private float viewW, viewH;
     private readonly List<GlowLight> glowCache = new List<GlowLight>();
+    private float[] lightBuf;
 
     void Awake()
     {
@@ -76,6 +80,7 @@ public class DarknessOverlay : MonoBehaviour
         tex.wrapMode = TextureWrapMode.Clamp;
         tex.filterMode = FilterMode.Bilinear; // Smooth gradients from a cheap texture
         pixels = new Color32[texW * texH];
+        lightBuf = new float[texW * texH];
 
         GameObject go = new GameObject("DarknessLayer");
         go.transform.SetParent(transform, false);
@@ -101,48 +106,85 @@ public class DarknessOverlay : MonoBehaviour
         Paint(centre.x, centre.y);
     }
 
+    // Each light only touches the texels it can reach (its own little rectangle), and lights off screen are
+    // skipped: painting every texel against every glowing mushroom in the cave was what made Level 2 slow.
     void Paint(float cx, float cy)
     {
-        glowCache.Clear();
-        foreach (GlowLight g in GlowLight.Active)
-        {
-            if (g != null && g.revealRadius > 0f) glowCache.Add(g);
-        }
-
-        byte r = (byte)(darkColor.r * 255f), gC = (byte)(darkColor.g * 255f), b = (byte)(darkColor.b * 255f);
         float left = cx - viewW * 0.5f;
         float bottom = cy - viewH * 0.5f;
         float stepX = viewW / texW;
         float stepY = viewH / texH;
+        System.Array.Clear(lightBuf, 0, lightBuf.Length);
 
-        PlayerLantern lantern = PlayerLantern.Instance;
-        bool hasTarget = target != null;
-        float tx = hasTarget ? target.position.x : 0f, ty = hasTarget ? target.position.y : 0f;
-
-        for (int y = 0; y < texH; y++)
+        // Faint glow around the diver
+        if (target != null)
         {
-            float wy = bottom + (y + 0.5f) * stepY;
-            int row = y * texW;
-            for (int x = 0; x < texW; x++)
+            Vector3 tp = target.position;
+            float rad = ambientRadius * (CurrentRadius / Mathf.Max(lightRadius, 0.01f));
+            float amb = ambientLight;
+            ForBox(tp.x, tp.y, rad, left, bottom, stepX, stepY, (i, dx, dy) =>
             {
-                float wx = left + (x + 0.5f) * stepX;
-                float light = hasTarget ? CircleLight(wx - tx, wy - ty, CurrentRadius, softEdge) : 1f;
-
-                if (light < 1f && lantern != null && lantern.isActiveAndEnabled)
-                    light = Mathf.Max(light, lantern.BeamLightAt(wx, wy));
-
-                for (int i = 0; i < glowCache.Count && light < 1f; i++)
-                {
-                    Vector3 gp = glowCache[i].transform.position;
-                    float rr = glowCache[i].revealRadius;
-                    light = Mathf.Max(light, CircleLight(wx - gp.x, wy - gp.y, rr * 0.4f, rr * 0.6f) * 0.85f);
-                }
-
-                pixels[row + x] = new Color32(r, gC, b, (byte)(darkness * (1f - light) * 255f));
-            }
+                float t = 1f - Mathf.Sqrt(dx * dx + dy * dy) / rad;
+                if (t > 0f) Lit(i, amb * t * t);
+            });
         }
+
+        // The flashlight's beam: only inside the triangle's bounding box
+        PlayerLantern lantern = PlayerLantern.Instance;
+        if (lantern != null && lantern.isActiveAndEnabled && lantern.BeamShown)
+        {
+            Vector3 o = lantern.BeamOrigin;
+            float len = lantern.beamLength;
+            ForBox(o.x, o.y, len, left, bottom, stepX, stepY, (i, dx, dy) =>
+            {
+                float l = lantern.BeamLightAt(o.x + dx, o.y + dy);
+                if (l > 0f) Lit(i, l);
+            });
+        }
+
+        // Glowing things on screen
+        float halfW = viewW * 0.5f, halfH = viewH * 0.5f;
+        foreach (GlowLight g in GlowLight.Active)
+        {
+            if (g == null || g.revealRadius <= 0f) continue;
+            Vector3 gp = g.transform.position;
+            float rr = g.revealRadius;
+            if (Mathf.Abs(gp.x - cx) > halfW + rr || Mathf.Abs(gp.y - cy) > halfH + rr) continue;
+            float inner = rr * 0.4f, soft = rr * 0.6f;
+            ForBox(gp.x, gp.y, rr, left, bottom, stepX, stepY, (i, dx, dy) =>
+            {
+                float l = CircleLight(dx, dy, inner, soft) * 0.85f;
+                if (l > 0f) Lit(i, l);
+            });
+        }
+
+        byte r = (byte)(darkColor.r * 255f), gC = (byte)(darkColor.g * 255f), b = (byte)(darkColor.b * 255f);
+        float dark255 = darkness * 255f;
+        for (int i = 0; i < pixels.Length; i++)
+            pixels[i] = new Color32(r, gC, b, (byte)(dark255 * (1f - Mathf.Min(lightBuf[i], 1f))));
         tex.SetPixels32(pixels);
         tex.Apply(false);
+    }
+
+    void Lit(int i, float l)
+    {
+        if (l > lightBuf[i]) lightBuf[i] = l;
+    }
+
+    // Calls f(texel index, dx, dy) for every texel within `reach` of (px, py), dx/dy relative to that point
+    void ForBox(float px, float py, float reach, float left, float bottom, float stepX, float stepY, System.Action<int, float, float> f)
+    {
+        int x0 = Mathf.Max(0, Mathf.FloorToInt((px - reach - left) / stepX));
+        int x1 = Mathf.Min(texW - 1, Mathf.CeilToInt((px + reach - left) / stepX));
+        int y0 = Mathf.Max(0, Mathf.FloorToInt((py - reach - bottom) / stepY));
+        int y1 = Mathf.Min(texH - 1, Mathf.CeilToInt((py + reach - bottom) / stepY));
+        for (int y = y0; y <= y1; y++)
+        {
+            float dy = bottom + (y + 0.5f) * stepY - py;
+            int row = y * texW;
+            for (int x = x0; x <= x1; x++)
+                f(row + x, left + (x + 0.5f) * stepX - px, dy);
+        }
     }
 
     static float CircleLight(float dx, float dy, float radius, float soft)
@@ -157,7 +199,7 @@ public class DarknessOverlay : MonoBehaviour
     // 0 = fully dark, 1 = fully lit, for any world position (used by the Dark Chaser)
     public float LightAt(Vector3 worldPos)
     {
-        float light = target != null ? CircleLight(worldPos.x - target.position.x, worldPos.y - target.position.y, CurrentRadius, softEdge) : 1f;
+        float light = target != null ? CircleLight(worldPos.x - target.position.x, worldPos.y - target.position.y, CurrentRadius * 0.5f, softEdge) : 1f;
         PlayerLantern lantern = PlayerLantern.Instance;
         if (lantern != null && lantern.isActiveAndEnabled) light = Mathf.Max(light, lantern.BeamLightAt(worldPos.x, worldPos.y));
         return light;

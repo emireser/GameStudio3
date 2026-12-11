@@ -1,25 +1,37 @@
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
+// Start menu over Level 1's boat: the Pearl Jam logo, then (once Level 2 has been reached) the LEVEL 1 / LEVEL 2
+// picker, then the Tutorial, Start Game and Quit Game buttons. All buttons are the team's art in Resources/MenuUI.
+// Up/down picks a button, left/right picks the level, the Dive button (Jump) or a click presses.
 public class ArcadeStartMenu : MonoBehaviour
 {
     [SerializeField] private PlayerMovement player;
     [SerializeField] private Canvas gameplayCanvas;
 
     private static readonly Color Ink = new Color32(8, 27, 38, 255);
-    private static readonly Color Slate = new Color32(20, 49, 61, 255);
     private static readonly Color Pearl = new Color32(237, 247, 241, 255);
     private static readonly Color Gold = new Color32(255, 209, 115, 255);
+    private static readonly Color Dim = new Color(0.62f, 0.66f, 0.76f, 1f);
+
+    // Level select: shown once Level 2 has been reached before (LevelSettings saves "LevelUnlocked")
+    private static readonly string[] LevelScenes = { null, "Level2" };   // null = this scene (Level 1, from the boat)
 
     private RectTransform overlay;
     private RectTransform backdrop;
     private GameObject diveHint;
-    private Image playFocus;
-    private Image exitFocus;
+    private Image[] buttons;               // Tutorial, Start Game, Quit Game
+    private UnityAction[] actions;
+    private int selected = 1;              // Start Game
+    private Image[] levelTabs;
+    private int levelChoice;
     private bool waitingForDive;
-    private bool exitSelected;
-    private bool stickHeld;
+    private bool stickHeld, sideHeld;
+
+    // Set by the game over screen's PLAY AGAIN: the next load skips the menu and waits for the dive
+    public static bool SkipMenuOnce;
 
     void Awake()
     {
@@ -33,31 +45,48 @@ public class ArcadeStartMenu : MonoBehaviour
         gameplayCanvas.enabled = false;
         BuildOverlay();
         UpdateSelection();
+        if (SkipMenuOnce)
+        {
+            SkipMenuOnce = false;
+            Play();
+        }
     }
 
     void Update()
     {
-        if (waitingForDive) return;
+        if (waitingForDive || TutorialUI.IsOpen) return;
+
+        if (levelTabs != null)
+        {
+            float horizontal = Input.GetAxisRaw("Horizontal");
+            if (Mathf.Abs(horizontal) < 0.25f) sideHeld = false;
+            else if (!sideHeld && Mathf.Abs(horizontal) > 0.5f)
+            {
+                sideHeld = true;
+                SelectLevel(Mathf.Clamp(levelChoice + (horizontal > 0f ? 1 : -1), 0, levelTabs.Length - 1));
+            }
+        }
 
         float vertical = Input.GetAxisRaw("Vertical");
-        if (Mathf.Abs(vertical) < 0.25f)
-        {
-            stickHeld = false;
-        }
+        if (Mathf.Abs(vertical) < 0.25f) stickHeld = false;
         else if (!stickHeld && Mathf.Abs(vertical) > 0.5f)
         {
             stickHeld = true;
-            exitSelected = vertical < 0f;
+            selected = Mathf.Clamp(selected + (vertical < 0f ? 1 : -1), 0, buttons.Length - 1);
             UpdateSelection();
         }
 
-        if (!Input.GetButtonDown("Jump")) return;
-        if (exitSelected) Exit();
-        else Play();
+        if (Input.GetButtonDown("Jump") || Input.GetButtonDown("Fire1")) actions[selected](); // A or Y on the cabinet
     }
 
     void LateUpdate()
     {
+        if (!waitingForDive && buttons != null)
+        {
+            float pulse = 1.06f + Mathf.Sin(Time.unscaledTime * 5f) * 0.02f;
+            for (int i = 0; i < buttons.Length; i++)
+                buttons[i].rectTransform.localScale = Vector3.one * (i == selected ? pulse : 1f);
+        }
         if (!waitingForDive || !player.HasDived) return;
 
         waitingForDive = false;
@@ -66,9 +95,23 @@ public class ArcadeStartMenu : MonoBehaviour
         enabled = false;
     }
 
+    void OpenTutorial()
+    {
+        if (waitingForDive || TutorialUI.IsOpen) return;
+        TutorialUI.Show();
+    }
+
     void Play()
     {
-        if (waitingForDive) return;
+        if (waitingForDive || TutorialUI.IsOpen) return;
+
+        string scene = levelTabs != null ? LevelScenes[levelChoice] : null;
+        if (!string.IsNullOrEmpty(scene) && Application.CanStreamedLevelBeLoaded(scene))
+        {
+            Time.timeScale = 1f;
+            UnityEngine.SceneManagement.SceneManager.LoadScene(scene);   // Level 2 starts underwater, no boat
+            return;
+        }
 
         waitingForDive = true;
         backdrop.gameObject.SetActive(false);
@@ -87,8 +130,7 @@ public class ArcadeStartMenu : MonoBehaviour
 
     void UpdateSelection()
     {
-        playFocus.color = exitSelected ? Slate : Pearl;
-        exitFocus.color = exitSelected ? Gold : Slate;
+        for (int i = 0; i < buttons.Length; i++) buttons[i].color = i == selected ? Color.white : Dim;
     }
 
     void BuildOverlay()
@@ -106,54 +148,95 @@ public class ArcadeStartMenu : MonoBehaviour
         backdrop = ArcadeUI.Rect("Dim", overlay, Vector2.zero, Vector2.zero, Vector2.zero);
         backdrop.anchorMax = Vector2.one;
         ArcadeUI.Fill(backdrop, new Color32(4, 24, 37, 100)).raycastTarget = true;
-        var panel = AddPanel(backdrop, "Menu", new Vector2(264f, 148f));
-        playFocus = AddButton(panel, "Play", 14, Gold, Ink, Play);
-        exitFocus = AddButton(panel, "Exit", 78, Slate, Pearl, Exit);
 
-        var hint = ArcadeUI.Rect("Dive Tutorial", overlay, new Vector2(0.5f, 0f),
-            new Vector2(0f, 52f), new Vector2(416f, 50f));
+        int unlocked = Mathf.Clamp(PlayerPrefs.GetInt("LevelUnlocked", 1), 1, LevelScenes.Length);
+        bool picker = unlocked > 1;
+
+        Sprite logo = Resources.Load<Sprite>("MenuUI/logo");
+        if (logo != null)
+        {
+            float lw = picker ? 500f : 540f;
+            var logoRect = ArcadeUI.Rect("Logo", backdrop, new Vector2(0.5f, 0.5f), new Vector2(0f, picker ? 188f : 170f),
+                new Vector2(lw, lw * logo.rect.height / logo.rect.width));
+            ArcadeUI.Fill(logoRect, Color.white).sprite = logo;
+        }
+        if (picker) BuildLevelSelect(unlocked, 70f);
+
+        buttons = new[]
+        {
+            AddArtButton(backdrop, "Tutorial", "MenuUI/btn_tutorial", picker ? -2f : 20f, 0),
+            AddArtButton(backdrop, "Start Game", "MenuUI/btn_start", picker ? -84f : -62f, 1),
+            AddArtButton(backdrop, "Quit Game", "MenuUI/btn_quit", picker ? -166f : -144f, 2),
+        };
+        actions = new UnityAction[] { OpenTutorial, Play, Exit };
+
+        var hint = ArcadeUI.Rect("Dive Tutorial", overlay, new Vector2(0.5f, 0f), new Vector2(0f, 52f), new Vector2(416f, 50f));
         ArcadeUI.Fill(hint, new Color32(8, 27, 38, 245));
-        ArcadeUI.Fill(At(hint, "Accent", 0, 0, 4, 50), Gold);
-        ArcadeUI.Label(At(hint, "Dive Instructions", 12, 0, 392, 50),
+        var accent = ArcadeUI.Rect("Accent", hint, new Vector2(0f, 0.5f), new Vector2(2f, 0f), new Vector2(4f, 50f));
+        ArcadeUI.Fill(accent, Gold);
+        ArcadeUI.Label(ArcadeUI.Rect("Dive Instructions", hint, new Vector2(0.5f, 0.5f), new Vector2(6f, 0f), new Vector2(392f, 50f)),
             "Press the Dive button to jump in and start.", 19, Pearl, TextAnchor.MiddleCenter);
         diveHint = hint.gameObject;
         diveHint.SetActive(false);
     }
 
-    static RectTransform AddPanel(Transform parent, string name, Vector2 size)
+    // The LEVEL 1 / LEVEL 2 buttons, small and side by side under the logo: left/right (or a click) picks one
+    void BuildLevelSelect(int count, float y)
     {
-        var panel = ArcadeUI.Rect(name, parent, new Vector2(0.5f, 0.5f), Vector2.zero, size);
-        ArcadeUI.Fill(At(panel, "Shadow", 5, 5, size.x, size.y), new Color32(2, 13, 23, 116));
-        ArcadeUI.Fill(At(panel, "Panel", 0, 0, size.x, size.y), Ink);
-        return panel;
+        levelTabs = new Image[count];
+        const float w = 170f, gap = 16f;
+        for (int i = 0; i < count; i++)
+        {
+            int level = i;
+            Sprite art = Resources.Load<Sprite>("MenuUI/btn_level" + (i + 1));
+            float h = art != null ? w * art.rect.height / art.rect.width : 46f;
+            float x = (i - (count - 1) * 0.5f) * (w + gap);
+            var rect = ArcadeUI.Rect("Level " + (i + 1), backdrop, new Vector2(0.5f, 0.5f), new Vector2(x, y), new Vector2(w, h));
+            Image face = ArcadeUI.Fill(rect, Color.white);
+            if (art != null) face.sprite = art;
+            else ArcadeUI.Label(ArcadeUI.Rect("Label", rect, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(w, h)),
+                "LEVEL " + (i + 1), 20, Ink, TextAnchor.MiddleCenter);
+            face.raycastTarget = true;
+            var button = rect.gameObject.AddComponent<Button>();
+            button.transition = Selectable.Transition.None;
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
+            button.onClick.AddListener(() => SelectLevel(level));
+            levelTabs[i] = face;
+        }
+        SelectLevel(0);
     }
 
-    static Image AddButton(RectTransform panel, string label, int top, Color fill, Color text, UnityAction onClick)
+    void SelectLevel(int i)
     {
-        float innerWidth = panel.sizeDelta.x - 42f;
-        var frame = At(panel, label + " Focus", 18, top, innerWidth + 6f, 56);
-        Image focus = ArcadeUI.Fill(frame, Slate);
-        var hitArea = At(frame, label, 3, 3, innerWidth, 50);
-        Image face = ArcadeUI.Fill(hitArea, fill);
+        levelChoice = i;
+        for (int k = 0; k < levelTabs.Length; k++)
+        {
+            bool on = k == i;
+            levelTabs[k].color = on ? Color.white : new Color(0.45f, 0.5f, 0.6f, 1f);
+            levelTabs[k].rectTransform.localScale = Vector3.one * (on ? 1.08f : 0.94f);
+        }
+    }
+
+    // A button drawn from the menu art; hovering it with the mouse selects it too
+    Image AddArtButton(RectTransform parent, string label, string spritePath, float y, int index)
+    {
+        Sprite art = Resources.Load<Sprite>(spritePath);
+        float w = 268f, h = art != null ? w * art.rect.height / art.rect.width : 74f;
+        var rect = ArcadeUI.Rect(label, parent, new Vector2(0.5f, 0.5f), new Vector2(0f, y), new Vector2(w, h));
+        Image face = ArcadeUI.Fill(rect, Color.white);
+        if (art != null) face.sprite = art;
+        else ArcadeUI.Label(ArcadeUI.Rect("Label", rect, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(w, h)),
+            label, 23, Ink, TextAnchor.MiddleCenter);
         face.raycastTarget = true;
-        var button = hitArea.gameObject.AddComponent<Button>();
+        var button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = face;
+        button.transition = Selectable.Transition.None;   // UpdateSelection does the tint
         button.navigation = new Navigation { mode = Navigation.Mode.None };
-        ColorBlock colors = button.colors;
-        colors.highlightedColor = new Color(0.88f, 0.88f, 0.88f);
-        button.colors = colors;
-        button.onClick.AddListener(onClick);
-
-        var caption = ArcadeUI.Label(At(hitArea, "Label", 0, 0, innerWidth, 50),
-            label, 23, text, TextAnchor.MiddleCenter);
-        caption.fontStyle = FontStyle.Bold;
-        return focus;
-    }
-
-    static RectTransform At(Transform parent, string name, float left, float top, float width, float height)
-    {
-        RectTransform rect = ArcadeUI.Rect(name, parent, Vector2.up, new Vector2(left, -top), new Vector2(width, height));
-        rect.pivot = Vector2.up;
-        return rect;
+        button.onClick.AddListener(() => { if (!TutorialUI.IsOpen) actions[index](); });
+        var trigger = rect.gameObject.AddComponent<EventTrigger>();
+        var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+        enter.callback.AddListener(_ => { if (TutorialUI.IsOpen) return; selected = index; UpdateSelection(); });
+        trigger.triggers.Add(enter);
+        return face;
     }
 }

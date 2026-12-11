@@ -49,6 +49,13 @@ public class LevelSettings : MonoBehaviour
 
     void Start()
     {
+        // Reaching a level unlocks it in the start menu's level select
+        if (levelNumber > PlayerPrefs.GetInt("LevelUnlocked", 1))
+        {
+            PlayerPrefs.SetInt("LevelUnlocked", levelNumber);
+            PlayerPrefs.Save();
+        }
+
         if (AudioManager.Instance != null)
         {
             // On the boat it's quiet; the ocean sound starts when we hit the water (PlayerMovement)

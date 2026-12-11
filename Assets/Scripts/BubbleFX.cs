@@ -2,7 +2,7 @@ using UnityEngine;
 
 // One smooth, round bubble look for every bubble particle (breathing, dash, splash).
 // The scenes used Unity's built-in default particle material, which rendered as hard squares.
-// This builds a high-resolution bubble texture (thin bright rim, faint body, small highlight) at runtime.
+// This builds the pixel-art bubble used in the HUD's oxygen bar, at runtime.
 public static class BubbleFX
 {
     private static Material material;
@@ -22,43 +22,56 @@ public static class BubbleFX
 
     public static void Apply(ParticleSystemRenderer renderer)
     {
-        if (renderer != null) renderer.sharedMaterial = Material;
+        if (renderer == null) return;
+        renderer.sharedMaterial = Material;
+        renderer.renderMode = ParticleSystemRenderMode.Billboard;
+        // The scenes' bubbles had a texture-sheet animation on: it would cut the 7x7 bubble into broken tiles
+        ParticleSystem ps = renderer.GetComponent<ParticleSystem>();
+        if (ps != null)
+        {
+            var sheet = ps.textureSheetAnimation;
+            sheet.enabled = false;
+        }
     }
 
-    static Texture2D Texture()
+    // The same 7x7 pixel-art bubble as inside the oxygen bar (HudBarFX), so the diver's bubbles match it
+    public static readonly string[] PixelRows =
+    {
+        "..ooo..",
+        ".oWW.o.",
+        "oW...ao",
+        "o....ao",
+        "o...aao",
+        ".oaaao.",
+        "..ooo..",
+    };
+
+    public static Color PixelColor(char ch)
+    {
+        switch (ch)
+        {
+            case 'o': return new Color(0.85f, 0.97f, 1f, 1f);
+            case 'W': return Color.white;
+            case 'a': return new Color(0.85f, 0.97f, 1f, 0.35f);
+            case '.': return new Color(0.7f, 0.9f, 1f, 0.08f);
+            default: return new Color(0f, 0f, 0f, 0f);
+        }
+    }
+
+    public static Texture2D Texture()
     {
         if (texture != null) return texture;
-
-        const int n = 128;
-        texture = new Texture2D(n, n, TextureFormat.RGBA32, true)
+        int h = PixelRows.Length, w = PixelRows[0].Length;
+        texture = new Texture2D(w, h, TextureFormat.RGBA32, false)
         {
             wrapMode = TextureWrapMode.Clamp,
-            filterMode = FilterMode.Bilinear,
+            filterMode = FilterMode.Point,
             name = "Bubble (runtime)"
         };
-
-        Color32[] px = new Color32[n * n];
-        float half = n * 0.5f;
-        for (int y = 0; y < n; y++)
-        {
-            for (int x = 0; x < n; x++)
-            {
-                float dx = (x + 0.5f - half) / half;
-                float dy = (y + 0.5f - half) / half;
-                float r = Mathf.Sqrt(dx * dx + dy * dy);
-
-                float edge = 1f - Mathf.SmoothStep(0.94f, 1f, r);                              // Soft outer edge, no stair-steps
-                float rim = Mathf.SmoothStep(0.70f, 0.90f, r) * edge * 0.85f;                  // Bright thin ring
-                float body = (1f - Mathf.SmoothStep(0.0f, 0.9f, r)) * 0.10f + 0.06f;           // Faint see-through inside
-                float hx = dx + 0.38f, hy = dy - 0.38f;
-                float highlight = (1f - Mathf.SmoothStep(0.05f, 0.22f, Mathf.Sqrt(hx * hx + hy * hy))) * 0.95f;
-
-                float a = Mathf.Clamp01(Mathf.Max(rim, body * edge, highlight * edge));
-                px[y * n + x] = new Color32(255, 255, 255, (byte)(a * 255f));
-            }
-        }
-        texture.SetPixels32(px);
-        texture.Apply(true);
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            texture.SetPixel(x, y, PixelColor(PixelRows[h - 1 - y][x]));
+        texture.Apply();
         return texture;
     }
 }

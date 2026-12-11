@@ -42,6 +42,18 @@ public class ReefSpawner : MonoBehaviour
     private readonly float[] wavePhase = new float[2];
     private readonly int[] lastWallIndex = { -1, -1 };
     private int piecesSinceArch = 99;
+    // ---------- Level 1 cave walls (Resources/CaveShaft) ----------
+    // Two tall pieces cut from the team's cave picture, each with its outer edge on the left. They are stacked
+    // down the left screen edge, and mirrored down the right edge, so the dive is one long descent between walls.
+    const float ShaftTexelsPerUnit = 54f;  // Piece pixels per world unit (about 2 screen pixels each, kept crisp)
+    const float ShaftOverlapPx = 12f;      // Pieces end in whole boulders; overlapping a little lets them interlock
+    const float ShaftEdgeTuck = 0.03f;     // The rock runs this far past the screen edge, so no hairline gap shows
+    const float ShaftStartDepth = 12f;     // The cave begins this far below the bottom of the starting screen
+    private Sprite[] shaftSprites;
+    private bool shaftMode, darkCave;
+    private float shaftScale, shaftFreeHalfWidth, shaftStartY;
+    private readonly float[] nextShaftTop = new float[2];
+    private readonly int[] shaftIndex = new int[2];
 
     private readonly List<(GameObject root, bool hazard)> spawned = new();
     private Camera view;
@@ -67,15 +79,41 @@ public class ReefSpawner : MonoBehaviour
 
         ItemHalfWidth = ComputeItemHalfWidth();
 
-        // Level 1 uses the hand-drawn wall pieces; later levels keep the small reef clusters
-        if (LevelSettings.Instance != null && LevelSettings.Instance.levelNumber == 1)
+        // Level 1 sides: the cave walls only (Resources/CaveShaft). Later levels keep the small reef clusters.
+        // Level 2 descends the same cave, in the dark: the painted mushrooms glow and glowing plants grow on it
+        int level = LevelSettings.Instance != null ? LevelSettings.Instance.levelNumber : 0;
+        darkCave = level == 2;
+        if (level == 1 || level == 2)
         {
-            wallSprites = Resources.LoadAll<Sprite>("ReefWalls");
-            wallMode = wallSprites != null && wallSprites.Length > 0;
+            shaftSprites = new[]
+            {
+                Resources.Load<Sprite>("CaveShaft/cave_wall_left"),
+                Resources.Load<Sprite>("CaveShaft/cave_wall_right"),
+            };
+            shaftSprites = System.Array.FindAll(shaftSprites, sp => sp != null);
+            shaftMode = shaftSprites.Length > 0;
+            wallMode = shaftMode;
+            wallSprites = new Sprite[0];
         }
         if (wallMode)
         {
             diveStartY = cameraY;
+            if (shaftMode)
+            {
+                float halfW = view.orthographicSize * view.aspect;
+                shaftScale = shaftSprites[0].pixelsPerUnit / ShaftTexelsPerUnit;
+                float reach = 0f;
+                foreach (Sprite sp in shaftSprites) reach = Mathf.Max(reach, CaveShaftCollider.MaxReachPixels(sp));
+                reach = reach / ShaftTexelsPerUnit - ShaftEdgeTuck;
+                shaftFreeHalfWidth = Mathf.Max(2.5f, halfW - reach - WallItemMargin);
+                // Level 1: open water first, the cave walls begin a little deeper.
+                // Level 2 starts deep inside the cave: the walls already run up past the top of the screen.
+                shaftStartY = darkCave ? cameraY + view.orthographicSize + 2f
+                                       : cameraY - view.orthographicSize - ShaftStartDepth;
+                nextShaftTop[0] = shaftStartY;
+                nextShaftTop[1] = nextShaftTop[0] - 1.2f; // The sides don't line up
+                shaftIndex[1] = 1;                         // and start on different pieces
+            }
             nextWallY[0] = nextWallY[1] = cameraY - view.orthographicSize;
             nextWallY[1] -= Random.Range(0.5f, 1.5f); // Sides don't line up
             wavePhase[0] = Random.Range(0f, 6.28f);
@@ -97,6 +135,7 @@ public class ReefSpawner : MonoBehaviour
     {
         if (Instance == null) return float.PositiveInfinity;
         if (!Instance.wallMode) return ItemHalfWidth;
+        if (Instance.shaftMode) return y > Instance.shaftStartY + 0.5f ? ItemHalfWidth : Instance.shaftFreeHalfWidth;
 
         float halfWidth = Instance.view.orthographicSize * Instance.view.aspect;
         float widest = Instance.WallCoverage(y, 1f); // Wave crest: the worst case at this depth
@@ -140,8 +179,16 @@ public class ReefSpawner : MonoBehaviour
             float halfWidth = halfHeight * view.aspect;
             if (wallMode)
             {
-                for (int s = 0; s < 2; s++)
-                    while (nextWallY[s] >= spawnLine) AddWallPiece(s, halfWidth);
+                if (shaftMode)
+                {
+                    for (int s = 0; s < 2; s++)
+                        while (nextShaftTop[s] >= spawnLine) AddShaftPiece(s, halfWidth);
+                }
+                else
+                {
+                    for (int s = 0; s < 2; s++)
+                        while (nextWallY[s] >= spawnLine) AddWallPiece(s, halfWidth);
+                }
             }
             else
             {
@@ -168,7 +215,7 @@ public class ReefSpawner : MonoBehaviour
     }
 
     // Picks a wall sprite by weight. The cave arch is rare and never twice in a row; neighbours differ.
-    int PickWallSprite(int sideIdx)
+    int PickWallSprite(int sideIdx, float depth01)
     {
         for (int attempt = 0; attempt < 12; attempt++)
         {
@@ -192,14 +239,14 @@ public class ReefSpawner : MonoBehaviour
         float side = sideIdx == 0 ? -1f : 1f;
         float y = nextWallY[sideIdx];
 
-        int idx = PickWallSprite(sideIdx);
+        float depth01 = Mathf.Clamp01((diveStartY - y - WallStartDepth) / WallRampDepth);
+        int idx = PickWallSprite(sideIdx, depth01);
         piecesSinceArch++;
         Sprite sprite = wallSprites[idx];
         float desiredScale = Random.Range(1.1f, 1.5f);
         float spriteW = sprite.bounds.size.x, spriteH = sprite.bounds.size.y;
 
         // Individual formations with open water between them; the gaps tighten a little with depth
-        float depth01 = Mathf.Clamp01((diveStartY - y - WallStartDepth) / WallRampDepth);
         float gapLo = Mathf.Lerp(1.3f, 1.0f, depth01), gapHi = Mathf.Lerp(2.2f, 1.6f, depth01);
         nextWallY[sideIdx] -= Mathf.Max(1.6f, spriteH * desiredScale * Random.Range(gapLo, gapHi));
 
@@ -220,11 +267,79 @@ public class ReefSpawner : MonoBehaviour
         group.transform.position = new Vector3(centreX + side * edge, y, 0f);
 
         // Front piece: solid, its inner edge sits on the wave line
+        bool flip = Random.value < 0.5f;
         var front = AddSprite(group.transform, sprite, new Vector2(side * pieceW * 0.5f, 0f), scale, -18,
-            0f, Random.value < 0.5f, WallTone(0));
+            0f, flip, WallTone(0));
         front.gameObject.AddComponent<SpriteShapeCollider>(); // After flipX: the collider reads it in Awake
 
         spawned.Add((group, false));
+    }
+
+    // Level 2: halos on the glowing things painted on the piece, plus a few glowing plants on the column's edge
+    void AddCaveGlows(Transform group, SpriteRenderer sr, bool mirrored)
+    {
+        Sprite sprite = sr.sprite;
+        float toWorld = shaftScale / sprite.pixelsPerUnit;
+        float flip = mirrored ? -1f : 1f;
+        Vector2 centre = sr.transform.localPosition;
+        Vector2 PixelToLocal(Vector2 p) =>
+            centre + new Vector2((p.x - sprite.pivot.x) * toWorld * flip, (p.y - sprite.pivot.y) * toWorld);
+
+        foreach (Vector2 p in CaveShaftCollider.GlowSpots(sprite))
+        {
+            var spot = new GameObject("Mushroom Glow");
+            spot.transform.SetParent(group, false);
+            spot.transform.localPosition = PixelToLocal(p);
+            var glow = spot.AddComponent<GlowLight>();
+            glow.glowColor = new Color(0.3f, 1f, 0.9f);
+            glow.radius = 0.55f;
+            glow.intensity = 0.4f;
+            glow.pulseSpeed = Random.Range(1.2f, 2f);
+            glow.drawItemAboveDarkness = false; // Only the halo: the rock itself stays dark around it
+            glow.revealRadius = 0.9f;
+        }
+
+        // The glowing plant from the old Level 2 reef, now growing out of the cave wall
+        if (glowPlant == null) return;
+        float h = sprite.rect.height;
+        int count = Random.Range(1, 3);
+        for (int i = 0; i < count; i++)
+        {
+            float y = h * (i + Random.Range(0.25f, 0.75f)) / count;
+            float reach = CaveShaftCollider.ReachAtPixelY(sprite, y);
+            var plant = AddSprite(group, glowPlant, PixelToLocal(new Vector2(reach - 4f, y)),
+                Random.Range(0.6f, 0.85f), -17, -flip * Random.Range(55f, 80f), Random.value < 0.5f, Color.white);
+            var sway = plant.gameObject.AddComponent<ReefSway>();
+            sway.amplitude = Random.Range(1.5f, 3f);
+            sway.speed = Random.Range(0.6f, 1.1f);
+            var glow = plant.gameObject.AddComponent<GlowLight>();
+            glow.glowColor = new Color(0.18f, 0.75f, 1f);
+            glow.radius = 0.72f;
+            glow.intensity = 0.3f;
+            glow.revealRadius = 1.25f;
+        }
+    }
+
+    // One cave wall piece on side 0 (left) or 1 (right), flush with the screen edge, its top at nextShaftTop[side]
+    void AddShaftPiece(int side, float halfWidth)
+    {
+        Sprite sprite = shaftSprites[shaftIndex[side] % shaftSprites.Length];
+        float w = sprite.rect.width / ShaftTexelsPerUnit;
+        float h = sprite.rect.height / ShaftTexelsPerUnit;
+        float sign = side == 0 ? -1f : 1f;
+        float x = view.transform.position.x + sign * (halfWidth + ShaftEdgeTuck - w * 0.5f);
+
+        var group = new GameObject("Cave Wall");
+        group.transform.SetParent(transform, true);
+        // The root sits at the piece's bottom edge, so it is only cleaned up once all of it is above the screen
+        group.transform.position = new Vector3(x, nextShaftTop[side] - h, 0f);
+        var sr = AddSprite(group.transform, sprite, new Vector2(0f, h * 0.5f), shaftScale,
+            shaftIndex[side] % 2 == 0 ? -19 : -18, 0f, side == 1, Color.white); // Right side: mirrored
+        sr.gameObject.AddComponent<CaveShaftCollider>(); // After flipX: the collider reads it in Awake
+        if (darkCave) AddCaveGlows(group.transform, sr, side == 1);
+        spawned.Add((group, false));
+        nextShaftTop[side] -= h - ShaftOverlapPx / ShaftTexelsPerUnit; // Pieces end between boulders
+        shaftIndex[side]++;
     }
 
     // Each layer further from the water darker, so the wall has depth
@@ -328,7 +443,8 @@ public class ReefSpawner : MonoBehaviour
 
     public static void BeginBossArena()
     {
-        if (Instance != null && Instance.wallMode) Instance.StartCoroutine(Instance.BossArenaRoutine());
+        // Level 1 only: in Level 2's cave the walls stay for the octopus fight
+        if (Instance != null && Instance.wallMode && !Instance.darkCave) Instance.StartCoroutine(Instance.BossArenaRoutine());
     }
 
     IEnumerator BossArenaRoutine()

@@ -24,12 +24,28 @@ public class BossAI : MonoBehaviour
     [Tooltip("Below half health a bite hurts this much more.")]
     [Min(1f)] public float enrageDamageMultiplier = 1.35f;
 
+    [Header("Tentacle reach (instead of the charge)")]
+    [Tooltip("The boss doesn't lunge: it swims up beside the player, winds up and swipes its tentacle out to the side (the octopus).")]
+    public bool reachAttack = false;
+    [Tooltip("Tentacle hit box in the attack sprite's local units, as drawn facing its own way.")]
+    public Vector2 reachCenter = new Vector2(1.48f, -0.08f);
+    public Vector2 reachSize = new Vector2(1.47f, 1.1f);
+    public float reachTime = 0.55f;          // How long the tentacle stays out
+    public float reachDistance = 2.6f;       // Gets this close (sideways) to the player before swiping
+    public float approachSpeed = 3f;
+    public float approachMaxTime = 2.2f;
+
     [Header("Visuals")]
     public bool spriteFacesRight = true;
     public string healthBarLabel = "BOSS 1";
     public Sprite attackSprite;
+    [Tooltip("Optional: frames that loop while patrolling and returning (e.g. the octopus idle frames).")]
+    public Sprite[] idleFrames;
+    public float idleFrameRate = 4f;
+    [Tooltip("Optional: wind-up frame shown during the telegraph. When set, attackSprite is shown during the charge itself.")]
+    public Sprite chargeUpSprite;
 
-    private enum State { Patrol, Telegraph, Charge, Return }
+    private enum State { Patrol, Approach, Telegraph, Charge, Reach, Return }
     private State state = State.Patrol;
 
     private Transform player;
@@ -41,6 +57,7 @@ public class BossAI : MonoBehaviour
     private Vector3 chargeStart;
     private Vector3 chargeDir;
     private Collider hitbox;
+    private BoxCollider tentacle;
 
     private Renderer rend;
     private SpriteRenderer spriteRend;
@@ -87,6 +104,7 @@ public class BossAI : MonoBehaviour
             patrolSprite = spriteRend.sprite;
             spriteTf = spriteRend.transform;
             spriteBasePos = spriteTf.localPosition;
+            if (reachAttack) BuildTentacle();
         }
         else
         {
@@ -126,12 +144,44 @@ public class BossAI : MonoBehaviour
                 SetTilt(0f);
 
                 chargeTimer -= Time.deltaTime;
-                if (chargeTimer <= 0f)
+                if (chargeTimer <= 0f && reachAttack)
+                {
+                    state = State.Approach;
+                    stateTimer = approachMaxTime;
+                }
+                else if (chargeTimer <= 0f)
                 {
                     state = State.Telegraph;
                     stateTimer = Mathf.Max(0.5f, telegraphTime / speedMul); // Never so short the bite can't be dodged
-                    if (spriteRend != null && attackSprite != null) spriteRend.sprite = attackSprite;
+                    Sprite tell = chargeUpSprite != null ? chargeUpSprite : attackSprite;
+                    if (spriteRend != null && tell != null) spriteRend.sprite = tell;
                     AudioManager.PlaySfx(Sfx.ChaserLunge, -0.4f); // Low roar
+                }
+                break;
+            }
+
+            case State.Approach:
+            {
+                // Swim (not lunge) to a spot beside the player, on the side the boss is already on
+                float side = transform.position.x < player.position.x ? -1f : 1f;
+                Vector3 spot = player.position + new Vector3(side * reachDistance, 0f, 0f);
+                Vector3 before = transform.position;
+                transform.position = Vector3.MoveTowards(transform.position, spot, approachSpeed * speedMul * Time.deltaTime);
+                FaceDirection(player.position.x - transform.position.x);
+                SetTilt(0f);
+                if (Vector3.Distance(transform.position, spot) < 0.3f || stateTimer <= 0f)
+                    BeginTelegraph(speedMul);
+                break;
+            }
+
+            case State.Reach:
+            {
+                // Stays put; the tentacle is out
+                if (stateTimer <= 0f)
+                {
+                    if (tentacle != null) tentacle.enabled = false;
+                    state = State.Return;
+                    if (spriteRend != null) spriteRend.sprite = patrolSprite;
                 }
                 break;
             }
@@ -146,13 +196,23 @@ public class BossAI : MonoBehaviour
                 if (spriteRend != null)
                     spriteRend.color = Mathf.Repeat(Time.time * 10f, 1f) > 0.5f ? new Color(1f, 0.55f, 0.55f) : originalColor;
 
-                if (stateTimer <= 0f)
+                if (stateTimer <= 0f && reachAttack)
+                {
+                    if (spriteTf != null) spriteTf.localPosition = spriteBasePos;
+                    if (spriteRend != null) spriteRend.color = originalColor;
+                    if (spriteRend != null && attackSprite != null) spriteRend.sprite = attackSprite; // Swipe!
+                    PlaceTentacle();
+                    state = State.Reach;
+                    stateTimer = reachTime;
+                }
+                else if (stateTimer <= 0f)
                 {
                     chargeDir = toPlayer.normalized; // Locks at the end of the tell, so the player can dodge
                     chargeStart = transform.position;
                     state = State.Charge;
                     if (spriteTf != null) spriteTf.localPosition = spriteBasePos;
                     if (spriteRend != null) spriteRend.color = originalColor;
+                    if (spriteRend != null && chargeUpSprite != null && attackSprite != null) spriteRend.sprite = attackSprite; // Strike!
                 }
                 break;
             }
@@ -162,7 +222,7 @@ public class BossAI : MonoBehaviour
                 if (Vector3.Distance(chargeStart, transform.position) >= chargeMaxDistance || OutOfView())
                 {
                     state = State.Return;
-                    if (spriteRend != null && attackSprite != null) spriteRend.sprite = patrolSprite;
+                    if (spriteRend != null && (attackSprite != null || chargeUpSprite != null)) spriteRend.sprite = patrolSprite;
                 }
                 break;
 
@@ -183,9 +243,43 @@ public class BossAI : MonoBehaviour
             }
         }
 
+        // Idle animation while swimming around (and while swimming up for a tentacle swipe) (not during the wind-up or the strike)
+        if (spriteRend != null && idleFrames != null && idleFrames.Length > 0 && (state == State.Patrol || state == State.Return || state == State.Approach))
+            spriteRend.sprite = idleFrames[Mathf.FloorToInt(Time.time * idleFrameRate) % idleFrames.Length];
+
         Vector3 p = transform.position;
         p.z = 0f;
         transform.position = p;
+    }
+
+    void BeginTelegraph(float speedMul)
+    {
+        state = State.Telegraph;
+        stateTimer = Mathf.Max(0.5f, telegraphTime / speedMul);
+        Sprite tell = chargeUpSprite != null ? chargeUpSprite : attackSprite;
+        if (spriteRend != null && tell != null) spriteRend.sprite = tell;
+        AudioManager.PlaySfx(Sfx.ChaserLunge, -0.4f);
+    }
+
+    // Trigger box over the tentacle in the attack frame; tagged Boss so touching it hurts like a bite
+    void BuildTentacle()
+    {
+        var go = new GameObject("Tentacle");
+        go.tag = "Boss";
+        go.transform.SetParent(spriteTf, false);
+        tentacle = go.AddComponent<BoxCollider>();
+        tentacle.isTrigger = true;
+        tentacle.enabled = false;
+    }
+
+    void PlaceTentacle()
+    {
+        if (tentacle == null) return;
+        bool flipped = spriteRend != null && spriteRend.flipX;
+        float sign = flipped ? -1f : 1f;
+        tentacle.center = new Vector3(reachCenter.x * sign, reachCenter.y, 0f);
+        tentacle.size = new Vector3(reachSize.x, reachSize.y, 1.5f);
+        tentacle.enabled = true;
     }
 
     bool OutOfView()

@@ -98,7 +98,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7705c02dfa07afc4d9526521456711d9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BossAI
-  health: 7
+  health: 14
   moveSpeed: 0.85
   patrolWidth: 4.2
   chargeInterval: 4.1
@@ -106,9 +106,21 @@ MonoBehaviour:
   chargeSpeed: 8.5
   chargeMaxDistance: 5.8
   returnSpeed: 4.3
+  reachAttack: 1
+  reachCenter: {x: 1.48, y: -0.08}
+  reachSize: {x: 1.47, y: 1.1}
+  reachTime: 0.55
+  reachDistance: 2.6
+  approachSpeed: 3
+  approachMaxTime: 2.2
   spriteFacesRight: 1
   healthBarLabel: BOSS 2
-  attackSprite: {fileID: 21300000, guid: 258275ed955f485692ba1cd18d1263c4, type: 3}
+  attackSprite: {fileID: 21300000, guid: 5657e3190d344d7ea3931d8ba368943e, type: 3}
+  idleFrames:
+  - {fileID: 21300000, guid: a4582e08a93344aba0e64f14a092dc97, type: 3}
+  - {fileID: 21300000, guid: 73e5a572211247ccafaeaadeef5ed413, type: 3}
+  idleFrameRate: 3
+  chargeUpSprite: {fileID: 21300000, guid: 5f71a0c4b2854cfc8145bc63e80310e7, type: 3}
 --- !u!114 &5906052220941559048
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -213,7 +225,7 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: 5
   m_MaskInteraction: 0
-  m_Sprite: {fileID: 21300000, guid: f040f2a9f1734c9f8f88fd1e37cefd3d, type: 3}
+  m_Sprite: {fileID: 21300000, guid: a4582e08a93344aba0e64f14a092dc97, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0

@@ -3,7 +3,7 @@ using UnityEngine;
 
 // Level 1 ambience: far behind the action, small see-through schools of fish swim past, and now and then a
 // lone shark cruises through. When a shark arrives while a school is on screen it hunts the school and
-// the fish scatter away from it. Frames come from Resources/BGFish (clownfish), BGBlueFish and BGShark.
+// the fish scatter away from it. Frames come from Resources/BGClownFish, BGPufferFish and BGShark.
 // Every fish sits on one of three depth layers: the further back, the smaller, fainter, bluer and slower, and
 // the less it follows the camera (parallax). Created automatically in Level 1, so no scene setup is needed.
 public class BackgroundFish : MonoBehaviour
@@ -11,18 +11,22 @@ public class BackgroundFish : MonoBehaviour
     const float FrameRate = 10f;                 // The GIFs run at 10 fps
     const float FirstDelay = 2.5f;               // After the dive starts, first school
     const float GapMin = 6f, GapMax = 14f;       // Seconds between schools
-    const int MaxSchools = 2;                    // At most one orange and one blue at a time
+    const int MaxSchools = 2;                    // At most two schools, of different species when possible
 
     const float SharkFirstMin = 18f, SharkFirstMax = 28f;
     const float SharkGapMin = 22f, SharkGapMax = 40f;
     const float FleeRadius = 4.2f;               // Fish this close to the shark bolt
     const float FleeAccel = 16f, FleeMax = 6.5f, FleeDecay = 1.1f;
+    const float DiverFleeRadius = 2.6f;          // Fish this close to the diver dart away (and the school scatters)
+    const float DiverFleeAccel = 22f;
 
     class Species
     {
         public Sprite[] frames;
         public bool facesRight;                   // Which way the frames look
         public float sizeMul;
+        public float frameRate = FrameRate;
+        public bool pixelArt;                     // Fixed sizes per layer, no random stretch: keeps the pixels even
         public Color nearTint, farTint;
         public int countMin, countMax;
     }
@@ -57,9 +61,10 @@ public class BackgroundFish : MonoBehaviour
         public School target;                     // null when just cruising
     }
 
-    private Species orange, blue;
-    private Sprite[] sharkFrames;
+    private readonly List<Species> species = new();
+    private Sprite[] sharkFrames = System.Array.Empty<Sprite>();
     private Camera cam;
+    private Transform diver;
     private CameraScroll scroll;
     private readonly List<School> schools = new();
     private Shark shark;
@@ -85,23 +90,24 @@ public class BackgroundFish : MonoBehaviour
 
     void Start()
     {
-        orange = new Species
+        // Small schools of clownfish and now and then a pufferfish or two (Resources/BGClownFish, BGPufferFish:
+        // the team's pixel art at its true pixel size, see Blender/make_bgfish2.py), and the shark that hunts them.
+        species.Add(new Species
         {
-            frames = LoadFrames("BGFish"), facesRight = true, sizeMul = 1f,
-            nearTint = new Color(1f, 0.93f, 0.85f), farTint = new Color(0.62f, 0.8f, 1f),
-            countMin = 6, countMax = 11,
-        };
-        blue = new Species
+            frames = LoadFrames("BGClownFish"), facesRight = true, sizeMul = 1f, frameRate = 6f, pixelArt = true,
+            nearTint = Color.white, farTint = new Color(0.7f, 0.82f, 1f),
+            countMin = 8, countMax = 14,
+        });
+        species.Add(new Species
         {
-            frames = LoadFrames("BGBlueFish"), facesRight = false, sizeMul = 0.9f,
+            frames = LoadFrames("BGPufferFish"), facesRight = true, sizeMul = 1f, frameRate = 5f, pixelArt = true,
             nearTint = Color.white, farTint = new Color(0.7f, 0.85f, 1f),
-            countMin = 5, countMax = 9,
-        };
-        sharkFrames = LoadFrames("BGShark");
+            countMin = 3, countMax = 6,
+        });
+        // The big blue shark (it read as a dolphin) no longer swims through the background
 
-        if (orange.frames.Length == 0) orange = null;
-        if (blue.frames.Length == 0) blue = null;
-        if (orange == null && blue == null) enabled = false;
+        species.RemoveAll(s => s.frames.Length == 0);
+        if (species.Count == 0) enabled = false;
         sharkTimer = Random.Range(SharkFirstMin, SharkFirstMax);
     }
 
@@ -152,20 +158,12 @@ public class BackgroundFish : MonoBehaviour
         if (shark != null && !UpdateShark()) { Destroy(shark.t.gameObject); shark = null; }
     }
 
-    // One orange, one blue: whichever isn't on screen, otherwise random
+    // A species that isn't on screen yet, otherwise any
     Species PickSpecies()
     {
-        bool hasOrange = false, hasBlue = false;
-        foreach (School s in schools)
-        {
-            if (s.species == orange) hasOrange = true;
-            if (s.species == blue) hasBlue = true;
-        }
-        if (orange == null) return blue;
-        if (blue == null) return orange;
-        if (hasOrange && !hasBlue) return blue;
-        if (hasBlue && !hasOrange) return orange;
-        return Random.value < 0.5f ? orange : blue;
+        var free = species.FindAll(sp => !schools.Exists(s => s.species == sp));
+        var pool = free.Count > 0 ? free : species;
+        return pool[Random.Range(0, pool.Count)];
     }
 
     void SpawnSchool(Species species)
@@ -201,11 +199,13 @@ public class BackgroundFish : MonoBehaviour
             f.lookingRight = s.dir > 0f;
             f.sr.flipX = f.lookingRight != species.facesRight;
 
-            float size = Mathf.Lerp(0.95f, 0.55f, depth) * species.sizeMul * Random.Range(0.85f, 1.15f);
+            float size = species.pixelArt
+                ? (layer == 0 ? 1f : layer == 1 ? 0.85f : 0.7f) * species.sizeMul
+                : Mathf.Lerp(0.95f, 0.55f, depth) * species.sizeMul * Random.Range(0.85f, 1.15f);
             f.t.localScale = Vector3.one * size;
-            f.baseAlpha = Mathf.Lerp(0.55f, 0.28f, depth) * Random.Range(0.85f, 1f);
-            // Near fish keep their own colour, far ones sink into the water colour
-            f.tint = Color.Lerp(species.nearTint, species.farTint, depth * 0.85f);
+            f.baseAlpha = 1f;                              // Full colour, as drawn (no see-through fade)
+            // Every fish keeps its own colour
+            f.tint = Color.white;
             f.layerParallax = Mathf.Lerp(0.75f, 0.35f, depth);
             f.speed = leaderSpeed * Mathf.Lerp(1f, 0.7f, depth) * Random.Range(0.92f, 1.08f);
             f.bobAmp = Random.Range(0.12f, 0.35f);
@@ -214,8 +214,10 @@ public class BackgroundFish : MonoBehaviour
             f.animOffset = Random.Range(0f, 1f);
 
             // Loose cluster: spread along the swim direction and around the school's centre line
-            float lag = Random.Range(0f, 4.5f);
-            f.baseY = centreY + Random.Range(-1.6f, 1.6f) + (layer - 1) * 0.5f;
+            // (big schools spread out more, so the fish don't pile up on each other)
+            float lag = Random.Range(0f, Mathf.Max(4.5f, count * 0.55f));
+            float spreadY = 1.6f + count * 0.06f;
+            f.baseY = centreY + Random.Range(-spreadY, spreadY) + (layer - 1) * 0.5f;
             f.x = s.startX - s.dir * lag;
             s.fish.Add(f);
         }
@@ -316,6 +318,12 @@ public class BackgroundFish : MonoBehaviour
         float halfW = cam.orthographicSize * cam.aspect;
         bool anyAlive = false;
         Vector3 sharkPos = shark != null ? shark.t.position : Vector3.zero;
+        if (diver == null)
+        {
+            PlayerMovement pm = FindFirstObjectByType<PlayerMovement>();
+            if (pm != null) diver = pm.transform;
+        }
+        Vector2 diverPos = diver != null ? (Vector2)diver.position : new Vector2(9999f, 9999f);
 
         foreach (Fish f in s.fish)
         {
@@ -330,6 +338,18 @@ public class BackgroundFish : MonoBehaviour
                     f.flee += away.normalized * (FleeAccel * Time.deltaTime);
                     if (f.flee.magnitude > FleeMax) f.flee = f.flee.normalized * FleeMax;
                 }
+            }
+            // Scatter from the diver too: the closer, the harder they dart away, each with a little random twist
+            // so the school breaks up instead of moving as one block
+            Vector2 fromDiver = (Vector2)f.t.position - diverPos;
+            float dist = fromDiver.magnitude;
+            if (dist < DiverFleeRadius)
+            {
+                Vector2 dir = dist > 0.01f ? fromDiver / dist : Random.insideUnitCircle.normalized;
+                dir = (Vector2)(Quaternion.Euler(0f, 0f, Mathf.Sin(f.bobPhase * 7.3f) * 35f) * dir);
+                float push = 1f - dist / DiverFleeRadius;
+                f.flee += dir * (DiverFleeAccel * (0.4f + push) * Time.deltaTime);
+                if (f.flee.magnitude > FleeMax) f.flee = f.flee.normalized * FleeMax;
             }
             f.flee *= Mathf.Exp(-FleeDecay * Time.deltaTime);
 
@@ -350,7 +370,7 @@ public class BackgroundFish : MonoBehaviour
                 camY * follow + s.camYAtSpawn * (1f - follow) + p.y, 0f);
 
             // Fleeing fish beat their tails faster
-            float animRate = FrameRate * (1f + f.flee.magnitude * 0.12f);
+            float animRate = s.species.frameRate * (1f + f.flee.magnitude * 0.12f);
             int frame = Mathf.FloorToInt((t * animRate) + f.animOffset * s.species.frames.Length) % s.species.frames.Length;
             f.sr.sprite = s.species.frames[frame];
 
@@ -363,9 +383,14 @@ public class BackgroundFish : MonoBehaviour
             f.sr.color = c;
             f.sr.enabled = c.a > 0.005f;
 
+
             bool passedEnd = s.dir * p.x >= s.dir * s.endX;
             bool ranOff = Mathf.Abs(p.x) > halfW + 12f || Mathf.Abs(f.t.position.y - camY) > cam.orthographicSize + 6f;
-            if (passedEnd || ranOff) { f.done = true; f.sr.enabled = false; }
+            if (passedEnd || ranOff)
+            {
+                f.done = true;
+                f.sr.enabled = false;
+            }
             else anyAlive = true;
         }
         return anyAlive;
